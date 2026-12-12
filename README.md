@@ -1,4 +1,4 @@
-# SimpleMdEditor（シンプルな Markdown エディタ）
+# <img src="docs/icon.png" width="32" align="absmiddle" alt="SimpleMdEditor" /> SimpleMdEditor（シンプルな Markdown エディタ）
 
 Windows メモ帳風のシンプルな操作感と、WebView2 によるリアルタイムプレビューを備えたデスクトップ Markdown エディタです。
 
@@ -12,6 +12,16 @@ Windows メモ帳風のシンプルな操作感と、WebView2 によるリアル
   - **ダークモード完全対応**: エディタ・メニュー・ステータスバー・カスタムスクロールバー・プレビュー CSS・Windows タイトルバー（DWM API）を一括切替
   - **編集・表示ユーティリティ**: インライン検索バー（`Ctrl+F`、前後循環検索）、文字サイズ変更（`Ctrl++` / `Ctrl+-` / `Ctrl+0`、10〜32px）、右端折り返し、ステータスバー（行・列・文字数・改行コード・エンコーディング表示）
   - **設定永続化・単一 EXE 配布**: テーマ・文字サイズ・表示設定を `%LocalAppData%\SimpleMdEditor\settings.json` に自動保存。HTML / CSS / `marked.min.js` を埋め込んだ単一実行ファイルとしてオフライン動作
+
+---
+## 導入方法
+
+- **動作環境**: Windows 10 / 11（[Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) が必要。Windows 11 には標準搭載）
+- **インストール不要で利用する**
+  1. 本リポジトリ直下の `SimpleMdEditor.exe` をダウンロード（またはリポジトリをクローン）し、任意のフォルダに配置
+  2. `SimpleMdEditor.exe` をダブルクリックして起動（.NET ランタイム同梱の単一 EXE のためセットアップ不要）
+- **`.md` ファイルに関連付ける（任意）**
+  - `.md` ファイルを右クリック →「プログラムから開く」→「別のアプリを選択」→ `SimpleMdEditor.exe` を選んで「常に使う」を設定すると、ダブルクリックで直接開けます
 
 ---
 ## システム構成
