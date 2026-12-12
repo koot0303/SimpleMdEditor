@@ -87,7 +87,9 @@ public partial class MainWindow : Window
         Loaded += async (_, _) =>
         {
             // 先に初期ファイルを読み込んでエディタ表示を高速化する
-            if (!string.IsNullOrEmpty(initialFilePath) && File.Exists(initialFilePath))
+            if (!string.IsNullOrEmpty(initialFilePath) &&
+                File.Exists(initialFilePath) &&
+                ValidateFileBeforeOpen(initialFilePath))
             {
                 LoadFile(initialFilePath);
             }
@@ -171,10 +173,25 @@ public partial class MainWindow : Window
                     return;
                 }
 
-                // 仮想ホストへのリンク遷移はブロック
+                // 仮想ホスト（相対パスリンク）の場合は同一フォルダ内のファイルならエディタで開く
                 if (uri.Host.Equals(LocalFilesHost, StringComparison.OrdinalIgnoreCase))
                 {
                     args.Cancel = true;
+                    var relativePath = Uri.UnescapeDataString(uri.AbsolutePath.TrimStart('/'))
+                        .Replace('/', Path.DirectorySeparatorChar);
+                    if (!string.IsNullOrEmpty(relativePath) && !string.IsNullOrEmpty(_currentFilePath))
+                    {
+                        var baseDir = Path.GetDirectoryName(_currentFilePath);
+                        if (!string.IsNullOrEmpty(baseDir))
+                        {
+                            var fullBaseDir = Path.GetFullPath(baseDir).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+                            var candidate = Path.GetFullPath(Path.Combine(baseDir, relativePath));
+                            if (candidate.StartsWith(fullBaseDir, StringComparison.OrdinalIgnoreCase) && File.Exists(candidate))
+                            {
+                                _ = Dispatcher.InvokeAsync(() => HandleDroppedFile(candidate));
+                            }
+                        }
+                    }
                     return;
                 }
 
@@ -423,16 +440,10 @@ public partial class MainWindow : Window
         }
         catch (DecoderFallbackException)
         {
-            // UTF-8 でない場合は Shift_JIS (CP932) にフォールバック
-            try
-            {
-                var sjis = Encoding.GetEncoding(932);
-                return (sjis, "Shift_JIS", 0);
-            }
-            catch
-            {
-                return (new UTF8Encoding(encoderShouldEmitUTF8Identifier: false), "UTF-8", 0);
-            }
+            // UTF-8 でない場合は Shift_JIS (CP932) でデコード（黙って UTF-8 にフォールバックしない）
+            Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+            var sjis = Encoding.GetEncoding(932);
+            return (sjis, "Shift_JIS", 0);
         }
     }
 
@@ -534,27 +545,38 @@ public partial class MainWindow : Window
                 text = text.Replace("\r\n", "\n").Replace("\n", "\r\n");
             }
 
+            // シンボリックリンクの場合はリンク自体ではなくリンク先ファイルを置換する
+            var writeTargetPath = fullPath;
+            if (File.Exists(fullPath))
+            {
+                var linkTarget = new FileInfo(fullPath).ResolveLinkTarget(returnFinalTarget: true);
+                if (linkTarget != null)
+                {
+                    writeTargetPath = linkTarget.FullName;
+                }
+            }
+
             // 同一ディレクトリに一時ファイルを書き出してからアトミック置換する
-            var dir = Path.GetDirectoryName(fullPath);
+            var dir = Path.GetDirectoryName(writeTargetPath);
             if (!string.IsNullOrEmpty(dir))
             {
                 Directory.CreateDirectory(dir);
-                tempPath = Path.Combine(dir, $".{Path.GetFileName(fullPath)}.{Guid.NewGuid():N}.tmp");
+                tempPath = Path.Combine(dir, $".{Path.GetFileName(writeTargetPath)}.{Guid.NewGuid():N}.tmp");
                 File.WriteAllText(tempPath, text, _currentEncoding);
 
-                if (File.Exists(fullPath))
+                if (File.Exists(writeTargetPath))
                 {
-                    File.Replace(tempPath, fullPath, destinationBackupFileName: null, ignoreMetadataErrors: true);
+                    File.Replace(tempPath, writeTargetPath, destinationBackupFileName: null, ignoreMetadataErrors: true);
                 }
                 else
                 {
-                    File.Move(tempPath, fullPath);
+                    File.Move(tempPath, writeTargetPath);
                 }
                 tempPath = null;
             }
             else
             {
-                File.WriteAllText(fullPath, text, _currentEncoding);
+                File.WriteAllText(writeTargetPath, text, _currentEncoding);
             }
 
             _currentFilePath = fullPath;
@@ -618,17 +640,15 @@ public partial class MainWindow : Window
 
     private void UpdateStatusBar()
     {
-        var textLength = EditorTextBox.Text.Length;
+        var text = EditorTextBox.Text;
+        var textLength = text.Length;
         var caretIndex = Math.Clamp(EditorTextBox.CaretIndex, 0, textLength);
 
-        // TextBox 標準 API を使って O(1) で行・列を算出
-        var lineIndex = EditorTextBox.GetLineIndexFromCharacterIndex(caretIndex);
-        if (lineIndex < 0) lineIndex = 0;
-        var lineStart = EditorTextBox.GetCharacterIndexFromLineIndex(lineIndex);
-        if (lineStart < 0) lineStart = 0;
-
-        var line = lineIndex + 1;
-        var col = Math.Max(1, caretIndex - lineStart + 1);
+        // 折り返し ON 時も正確な論理行・列になるよう SIMD 最適化された Span で \n を数える
+        var beforeCaret = text.AsSpan(0, caretIndex);
+        var line = beforeCaret.Count('\n') + 1;
+        var lastNewLine = beforeCaret.LastIndexOf('\n');
+        var col = caretIndex - lastNewLine;
 
         StatusCursorText.Text = $"{line} 行, {col} 列";
         StatusCharsText.Text = $"{textLength} 文字";

@@ -2,7 +2,7 @@
 <html lang="ja">
 <head>
   <meta charset="UTF-8" />
-  <base id="base-url" href="https://localfiles.simplemdeditor/" />
+  <base href="https://localfiles.simplemdeditor/" />
   <style>/*__CSS__*/</style>
   <script>/*__MARKED_JS__*/</script>
 </head>
@@ -35,27 +35,33 @@
       'id', 'open', 'rowspan', 'src', 'start', 'title', 'type', 'width'
     ]);
 
+    function normalizeUrl(rawUrl) {
+      // タブ・改行・その他 ASCII 制御文字を除去してから判定する（java&#9;script: 等の回避対策）
+      return (rawUrl || '').replace(/[\u0000-\u001F\u007F]+/g, '').trim();
+    }
+
     function isSafeUrl(rawUrl, isImage) {
-      const value = (rawUrl || '').trim();
+      const value = normalizeUrl(rawUrl);
       if (!value) return false;
       if (value.startsWith('#')) return true;
+      if (value.startsWith('//')) return false;
 
-      // 相対パス（スキームなし、かつ // で始まらない）
-      const schemeMatch = value.match(/^([a-zA-Z][a-zA-Z0-9+.-]*):/);
-      if (!schemeMatch) {
-        return !value.startsWith('//');
-      }
-
-      const scheme = schemeMatch[1].toLowerCase();
-      if (isImage) {
-        if (scheme === 'http' || scheme === 'https') return true;
-        if (scheme === 'data') {
-          return /^data:image\/(png|jpeg|jpg|gif|webp|bmp|svg\+xml)[;,]/i.test(value);
+      // 先頭から / ? # より前に : がある場合はスキーム付き URL として厳密判定
+      const firstDelimiter = value.search(/[/?#]/);
+      const colonIndex = value.indexOf(':');
+      if (colonIndex !== -1 && (firstDelimiter === -1 || colonIndex < firstDelimiter)) {
+        const scheme = value.slice(0, colonIndex).toLowerCase();
+        if (isImage) {
+          if (scheme === 'http' || scheme === 'https') return true;
+          if (scheme === 'data') {
+            return /^data:image\/(png|jpeg|jpg|gif|webp|bmp|svg\+xml)[;,]/i.test(value);
+          }
+          return false;
         }
-        return false;
+        return scheme === 'http' || scheme === 'https' || scheme === 'mailto';
       }
 
-      return scheme === 'http' || scheme === 'https' || scheme === 'mailto';
+      return true; // 相対パス
     }
 
     function sanitizeNode(node) {
@@ -91,19 +97,23 @@
             child.removeAttribute(attr.name);
             continue;
           }
-          if (name === 'href' && !isSafeUrl(attr.value, false)) {
-            child.removeAttribute(attr.name);
-            continue;
-          }
-          if (name === 'src' && !isSafeUrl(attr.value, tag === 'img')) {
-            child.removeAttribute(attr.name);
-            continue;
-          }
-          if (tag === 'input') {
-            if (name === 'type' && attr.value.toLowerCase() !== 'checkbox') {
-              child.remove();
-              break;
+          if (name === 'href') {
+            if (!isSafeUrl(attr.value, false)) {
+              child.removeAttribute(attr.name);
+              continue;
             }
+            child.setAttribute('href', normalizeUrl(attr.value));
+          }
+          if (name === 'src') {
+            if (!isSafeUrl(attr.value, tag === 'img')) {
+              child.removeAttribute(attr.name);
+              continue;
+            }
+            child.setAttribute('src', normalizeUrl(attr.value));
+          }
+          if (tag === 'input' && name === 'type' && attr.value.toLowerCase() !== 'checkbox') {
+            child.remove();
+            break;
           }
         }
 
@@ -126,12 +136,51 @@
       return doc.body.innerHTML;
     }
 
-    function setBaseUrl(url) {
-      const baseEl = document.getElementById('base-url');
-      if (baseEl && url) {
-        baseEl.setAttribute('href', url);
+    function slugifyHeading(text) {
+      return (text || '')
+        .trim()
+        .toLowerCase()
+        .replace(/[\s]+/g, '-')
+        .replace(/[^\p{L}\p{N}\-_]/gu, '');
+    }
+
+    function assignHeadingIds(container) {
+      const used = new Map();
+      const headings = container.querySelectorAll('h1, h2, h3, h4, h5, h6');
+      for (const h of headings) {
+        if (h.id) continue;
+        const base = slugifyHeading(h.textContent);
+        if (!base) continue;
+        const count = used.get(base) || 0;
+        used.set(base, count + 1);
+        h.id = count === 0 ? base : `${base}-${count}`;
       }
     }
+
+    // ページ内アンカーリンク (#heading) を JS 側でスクロール処理する
+    document.addEventListener('click', (e) => {
+      const link = e.target.closest('a[href]');
+      if (!link) return;
+      const href = link.getAttribute('href') || '';
+      if (!href.startsWith('#')) return;
+
+      e.preventDefault();
+      let rawId = href.slice(1);
+      try {
+        rawId = decodeURIComponent(rawId);
+      } catch {
+        // invalid percent-encoding: use as-is
+      }
+      if (!rawId) {
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        return;
+      }
+
+      const target = document.getElementById(rawId) || document.getElementById(slugifyHeading(rawId));
+      if (target) {
+        target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+    });
 
     function updateMarkdown(text) {
       const container = document.getElementById('preview');
@@ -139,6 +188,7 @@
       if (typeof marked !== 'undefined') {
         const rawHtml = marked.parse(text || '');
         container.innerHTML = sanitizeHtml(rawHtml);
+        assignHeadingIds(container);
       } else {
         container.textContent = text || '';
       }
