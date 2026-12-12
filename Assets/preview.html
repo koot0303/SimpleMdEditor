@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <style>/*__CSS__*/</style>
+  <script>/*__MARKED_JS__*/</script>
+</head>
+<body>
+  <article id="preview" class="markdown-body"></article>
+  <script>
+    if (typeof marked !== 'undefined') {
+      marked.setOptions({
+        gfm: true,
+        breaks: true
+      });
+    }
+
+    function updateMarkdown(text) {
+      const container = document.getElementById('preview');
+      if (!container) return;
+      if (typeof marked !== 'undefined') {
+        container.innerHTML = marked.parse(text || '');
+      } else {
+        container.textContent = text || '';
+      }
+    }
+
+    function setTheme(isDark) {
+      document.documentElement.classList.toggle('dark', !!isDark);
+      document.body.classList.toggle('dark', !!isDark);
+    }
+
+    function setFontSize(px) {
+      document.body.style.fontSize = px + 'px';
+    }
+  </script>
+</body>
+</html>
