@@ -15,10 +15,24 @@
         Closing="Window_Closing">
 
     <Window.Resources>
+        <!-- テーマ連動ブラシ（ApplyTheme() から差し替え） -->
         <SolidColorBrush x:Key="ScrollTrackBrush" Color="#F3F3F3" />
         <SolidColorBrush x:Key="ScrollThumbBrush" Color="#C2C2C2" />
         <SolidColorBrush x:Key="ScrollThumbHoverBrush" Color="#9E9E9E" />
 
+        <SolidColorBrush x:Key="MenuPopupBgBrush" Color="#FFFFFF" />
+        <SolidColorBrush x:Key="MenuPopupBorderBrush" Color="#D6D6D6" />
+        <SolidColorBrush x:Key="MenuHoverBgBrush" Color="#E6E6E6" />
+        <SolidColorBrush x:Key="MenuFgBrush" Color="#1E1E1E" />
+        <SolidColorBrush x:Key="MenuMutedFgBrush" Color="#666666" />
+        <SolidColorBrush x:Key="MenuSeparatorBrush" Color="#E0E0E0" />
+
+        <SolidColorBrush x:Key="ControlBgBrush" Color="#FFFFFF" />
+        <SolidColorBrush x:Key="ControlFgBrush" Color="#1E1E1E" />
+        <SolidColorBrush x:Key="ControlBorderBrush" Color="#CCCCCC" />
+        <SolidColorBrush x:Key="ControlHoverBgBrush" Color="#E6E6E6" />
+
+        <!-- スクロールバー -->
         <Style x:Key="ScrollThumbStyle" TargetType="{x:Type Thumb}">
             <Setter Property="OverridesDefaultStyle" Value="True" />
             <Setter Property="IsTabStop" Value="False" />
@@ -95,6 +109,155 @@
                 </Trigger>
             </Style.Triggers>
         </Style>
+
+        <!-- メニュー（ライト/ダーク両対応） -->
+        <Style TargetType="{x:Type Separator}" x:Key="{x:Static MenuItem.SeparatorStyleKey}">
+            <Setter Property="Height" Value="1" />
+            <Setter Property="Margin" Value="6,4" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="{x:Type Separator}">
+                        <Border Background="{DynamicResource MenuSeparatorBrush}" Height="1" />
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style TargetType="{x:Type MenuItem}">
+            <Setter Property="Foreground" Value="{DynamicResource MenuFgBrush}" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Padding" Value="8,4" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="{x:Type MenuItem}">
+                        <Border x:Name="ItemBorder"
+                                Background="{TemplateBinding Background}"
+                                Padding="{TemplateBinding Padding}"
+                                CornerRadius="3"
+                                SnapsToDevicePixels="True">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="20" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock x:Name="CheckMark"
+                                           Grid.Column="0"
+                                           Text="✓"
+                                           Visibility="Collapsed"
+                                           VerticalAlignment="Center"
+                                           HorizontalAlignment="Center"
+                                           Foreground="{DynamicResource MenuFgBrush}"
+                                           FontSize="12" />
+                                <ContentPresenter Grid.Column="1"
+                                                  ContentSource="Header"
+                                                  RecognizesAccessKey="True"
+                                                  VerticalAlignment="Center"
+                                                  Margin="2,0,18,0" />
+                                <TextBlock Grid.Column="2"
+                                           Text="{TemplateBinding InputGestureText}"
+                                           Foreground="{DynamicResource MenuMutedFgBrush}"
+                                           VerticalAlignment="Center"
+                                           Margin="12,0,4,0" />
+                            </Grid>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="CheckMark" Property="Visibility" Value="Visible" />
+                            </Trigger>
+                            <Trigger Property="IsHighlighted" Value="True">
+                                <Setter TargetName="ItemBorder" Property="Background" Value="{DynamicResource MenuHoverBgBrush}" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+            <Style.Triggers>
+                <Trigger Property="Role" Value="TopLevelHeader">
+                    <Setter Property="Padding" Value="8,3" />
+                    <Setter Property="Template">
+                        <Setter.Value>
+                            <ControlTemplate TargetType="{x:Type MenuItem}">
+                                <Grid>
+                                    <Border x:Name="TopBorder"
+                                            Background="{TemplateBinding Background}"
+                                            Padding="{TemplateBinding Padding}"
+                                            CornerRadius="3"
+                                            SnapsToDevicePixels="True">
+                                        <ContentPresenter ContentSource="Header"
+                                                          RecognizesAccessKey="True"
+                                                          VerticalAlignment="Center" />
+                                    </Border>
+                                    <Popup x:Name="PART_Popup"
+                                           AllowsTransparency="True"
+                                           Focusable="False"
+                                           IsOpen="{Binding IsSubmenuOpen, RelativeSource={RelativeSource TemplatedParent}}"
+                                           Placement="Bottom"
+                                           PopupAnimation="Fade">
+                                        <Border Background="{DynamicResource MenuPopupBgBrush}"
+                                                BorderBrush="{DynamicResource MenuPopupBorderBrush}"
+                                                BorderThickness="1"
+                                                CornerRadius="4"
+                                                Padding="3"
+                                                Margin="0,2,4,4">
+                                            <StackPanel IsItemsHost="True" KeyboardNavigation.DirectionalNavigation="Cycle" />
+                                        </Border>
+                                    </Popup>
+                                </Grid>
+                                <ControlTemplate.Triggers>
+                                    <Trigger Property="IsHighlighted" Value="True">
+                                        <Setter TargetName="TopBorder" Property="Background" Value="{DynamicResource MenuHoverBgBrush}" />
+                                    </Trigger>
+                                    <Trigger Property="IsSubmenuOpen" Value="True">
+                                        <Setter TargetName="TopBorder" Property="Background" Value="{DynamicResource MenuHoverBgBrush}" />
+                                    </Trigger>
+                                </ControlTemplate.Triggers>
+                            </ControlTemplate>
+                        </Setter.Value>
+                    </Setter>
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+
+        <!-- 検索バー用コントロールスタイル -->
+        <Style x:Key="FindBarTextBoxStyle" TargetType="{x:Type TextBox}">
+            <Setter Property="Background" Value="{DynamicResource ControlBgBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource ControlFgBrush}" />
+            <Setter Property="CaretBrush" Value="{DynamicResource ControlFgBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource ControlBorderBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+            <Setter Property="Padding" Value="6,0" />
+        </Style>
+
+        <Style x:Key="FindBarButtonStyle" TargetType="{x:Type Button}">
+            <Setter Property="Background" Value="{DynamicResource ControlBgBrush}" />
+            <Setter Property="Foreground" Value="{DynamicResource ControlFgBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource ControlBorderBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="{x:Type Button}">
+                        <Border x:Name="BtnBorder"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="3"
+                                Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="BtnBorder" Property="Background" Value="{DynamicResource ControlHoverBgBrush}" />
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="BtnBorder" Property="Opacity" Value="0.85" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
     </Window.Resources>
 
     <Window.InputBindings>
@@ -104,11 +267,16 @@
         <KeyBinding Key="S" Modifiers="Control+Shift" Command="{Binding SaveAsCommand}" />
         <KeyBinding Key="F" Modifiers="Control" Command="{Binding FindCommand}" />
         <KeyBinding Key="P" Modifiers="Control+Shift" Command="{Binding TogglePreviewCommand}" />
+        <!-- US / JIS 両配列で Ctrl++ / Ctrl+; / テンキー+ に対応 -->
         <KeyBinding Key="OemPlus" Modifiers="Control" Command="{Binding ZoomInCommand}" />
+        <KeyBinding Key="OemPlus" Modifiers="Control+Shift" Command="{Binding ZoomInCommand}" />
+        <KeyBinding Key="OemSemicolon" Modifiers="Control" Command="{Binding ZoomInCommand}" />
+        <KeyBinding Key="OemSemicolon" Modifiers="Control+Shift" Command="{Binding ZoomInCommand}" />
         <KeyBinding Key="Add" Modifiers="Control" Command="{Binding ZoomInCommand}" />
         <KeyBinding Key="OemMinus" Modifiers="Control" Command="{Binding ZoomOutCommand}" />
         <KeyBinding Key="Subtract" Modifiers="Control" Command="{Binding ZoomOutCommand}" />
         <KeyBinding Key="D0" Modifiers="Control" Command="{Binding ZoomResetCommand}" />
+        <KeyBinding Key="NumPad0" Modifiers="Control" Command="{Binding ZoomResetCommand}" />
     </Window.InputBindings>
 
     <DockPanel x:Name="RootPanel" Background="#FFFFFF">
@@ -188,10 +356,10 @@
                 <!-- 検索バー (Ctrl+Fで表示) -->
                 <Border x:Name="FindBar" DockPanel.Dock="Top" Visibility="Collapsed" Background="#F3F3F3" BorderBrush="#E0E0E0" BorderThickness="0,0,0,1" Padding="8,5">
                     <StackPanel Orientation="Horizontal">
-                        <TextBox x:Name="FindTextBox" Width="210" Height="24" VerticalContentAlignment="Center" Padding="4,0" KeyDown="FindTextBox_KeyDown" />
-                        <Button Content="次を検索" Margin="6,0,0,0" Padding="10,2" Height="24" Click="FindNext_Click" />
-                        <Button Content="前を検索" Margin="4,0,0,0" Padding="10,2" Height="24" Click="FindPrev_Click" />
-                        <Button Content="×" Margin="8,0,0,0" Width="24" Height="24" Click="FindClose_Click" ToolTip="閉じる (Esc)" />
+                        <TextBox x:Name="FindTextBox" Width="210" Height="24" Style="{StaticResource FindBarTextBoxStyle}" KeyDown="FindTextBox_KeyDown" />
+                        <Button Content="次を検索" Margin="6,0,0,0" Padding="10,2" Height="24" Style="{StaticResource FindBarButtonStyle}" Click="FindNext_Click" />
+                        <Button Content="前を検索" Margin="4,0,0,0" Padding="10,2" Height="24" Style="{StaticResource FindBarButtonStyle}" Click="FindPrev_Click" />
+                        <Button Content="×" Margin="8,0,0,0" Width="24" Height="24" Style="{StaticResource FindBarButtonStyle}" Click="FindClose_Click" ToolTip="閉じる (Esc)" />
                     </StackPanel>
                 </Border>
 
@@ -199,6 +367,7 @@
                 <TextBox x:Name="EditorTextBox"
                          AcceptsReturn="True"
                          AcceptsTab="True"
+                         IsInactiveSelectionHighlightEnabled="True"
                          VerticalScrollBarVisibility="Auto"
                          HorizontalScrollBarVisibility="Auto"
                          TextWrapping="Wrap"

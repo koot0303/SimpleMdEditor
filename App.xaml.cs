@@ -1,4 +1,5 @@
 using System.IO;
+using System.Text;
 using System.Windows;
 
 namespace SimpleMdEditor;
@@ -7,6 +8,7 @@ public partial class App : Application
 {
     protected override void OnStartup(StartupEventArgs e)
     {
+        Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
         base.OnStartup(e);
 
         string? initialFile = null;

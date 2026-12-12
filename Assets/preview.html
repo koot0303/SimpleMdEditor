@@ -2,6 +2,7 @@
 <html lang="ja">
 <head>
   <meta charset="UTF-8" />
+  <base id="base-url" href="https://localfiles.simplemdeditor/" />
   <style>/*__CSS__*/</style>
   <script>/*__MARKED_JS__*/</script>
 </head>
@@ -15,11 +16,129 @@
       });
     }
 
+    const ALLOWED_TAGS = new Set([
+      'a', 'abbr', 'b', 'blockquote', 'br', 'caption', 'code', 'col', 'colgroup',
+      'dd', 'del', 'details', 'dfn', 'div', 'dl', 'dt', 'em', 'figcaption', 'figure',
+      'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'hr', 'i', 'img', 'input', 'ins', 'kbd',
+      'li', 'mark', 'ol', 'p', 'pre', 'q', 'rp', 'rt', 'ruby', 's', 'samp', 'small',
+      'span', 'strong', 'sub', 'summary', 'sup', 'table', 'tbody', 'td', 'tfoot',
+      'th', 'thead', 'tr', 'u', 'ul', 'var', 'wbr'
+    ]);
+
+    const BLOCKED_SUBTREE_TAGS = new Set([
+      'script', 'style', 'iframe', 'object', 'embed', 'applet', 'form', 'textarea',
+      'select', 'button', 'svg', 'math', 'template', 'noscript', 'head', 'meta', 'link', 'base'
+    ]);
+
+    const ALLOWED_ATTRS = new Set([
+      'align', 'alt', 'checked', 'class', 'colspan', 'disabled', 'height', 'href',
+      'id', 'open', 'rowspan', 'src', 'start', 'title', 'type', 'width'
+    ]);
+
+    function isSafeUrl(rawUrl, isImage) {
+      const value = (rawUrl || '').trim();
+      if (!value) return false;
+      if (value.startsWith('#')) return true;
+
+      // 相対パス（スキームなし、かつ // で始まらない）
+      const schemeMatch = value.match(/^([a-zA-Z][a-zA-Z0-9+.-]*):/);
+      if (!schemeMatch) {
+        return !value.startsWith('//');
+      }
+
+      const scheme = schemeMatch[1].toLowerCase();
+      if (isImage) {
+        if (scheme === 'http' || scheme === 'https') return true;
+        if (scheme === 'data') {
+          return /^data:image\/(png|jpeg|jpg|gif|webp|bmp|svg\+xml)[;,]/i.test(value);
+        }
+        return false;
+      }
+
+      return scheme === 'http' || scheme === 'https' || scheme === 'mailto';
+    }
+
+    function sanitizeNode(node) {
+      const children = Array.from(node.childNodes);
+      for (const child of children) {
+        if (child.nodeType === Node.COMMENT_NODE) {
+          child.remove();
+          continue;
+        }
+        if (child.nodeType !== Node.ELEMENT_NODE) {
+          continue;
+        }
+
+        const tag = child.tagName.toLowerCase();
+        if (BLOCKED_SUBTREE_TAGS.has(tag)) {
+          child.remove();
+          continue;
+        }
+
+        if (!ALLOWED_TAGS.has(tag)) {
+          sanitizeNode(child);
+          while (child.firstChild) {
+            node.insertBefore(child.firstChild, child);
+          }
+          child.remove();
+          continue;
+        }
+
+        // 属性をホワイトリストで検証
+        for (const attr of Array.from(child.attributes)) {
+          const name = attr.name.toLowerCase();
+          if (name.startsWith('on') || !ALLOWED_ATTRS.has(name)) {
+            child.removeAttribute(attr.name);
+            continue;
+          }
+          if (name === 'href' && !isSafeUrl(attr.value, false)) {
+            child.removeAttribute(attr.name);
+            continue;
+          }
+          if (name === 'src' && !isSafeUrl(attr.value, tag === 'img')) {
+            child.removeAttribute(attr.name);
+            continue;
+          }
+          if (tag === 'input') {
+            if (name === 'type' && attr.value.toLowerCase() !== 'checkbox') {
+              child.remove();
+              break;
+            }
+          }
+        }
+
+        if (child.parentNode) {
+          if (tag === 'input') {
+            child.setAttribute('disabled', '');
+          }
+          if (tag === 'a' && child.hasAttribute('href')) {
+            child.setAttribute('rel', 'noopener noreferrer');
+          }
+          sanitizeNode(child);
+        }
+      }
+    }
+
+    function sanitizeHtml(dirtyHtml) {
+      const parser = new DOMParser();
+      const doc = parser.parseFromString(dirtyHtml || '', 'text/html');
+      sanitizeNode(doc.body);
+      return doc.body.innerHTML;
+    }
+
+    function setBaseUrl(url) {
+      const baseEl = document.getElementById('base-url');
+      if (baseEl && url) {
+        baseEl.setAttribute('href', url);
+      }
+    }
+
     function updateMarkdown(text) {
       const container = document.getElementById('preview');
       if (!container) return;
       if (typeof marked !== 'undefined') {
-        container.innerHTML = marked.parse(text || '');
+        const rawHtml = marked.parse(text || '');
+        container.innerHTML = sanitizeHtml(rawHtml);
       } else {
         container.textContent = text || '';
       }
