@@ -35,7 +35,6 @@ Windows メモ帳風のシンプルな操作感と、WebView2 によるリアル
 | プレビュー表示 | Microsoft.Web.WebView2 (`1.0.2903.40`) | 仮想ホスト経由のローカル HTML・相対画像描画、外部リンク起動 |
 | Markdown パーサ | marked (`v15.0.12`, 埋め込み) + DOM サニタイザ | GFM (`gfm: true`, `breaks: true`) 変換および危険タグ・属性の除去 |
 | 設定永続化 | ローカル JSON (`%LocalAppData%\SimpleMdEditor\settings.json`) | ダークモード・フォントサイズ・表示設定の保存と復元 |
-| 配布形式 | `PublishSingleFile` (`Properties/PublishProfiles/win-x64.pubxml`) | アセット・ネイティブライブラリを含めた単一 EXE 出力 |
 
 ---
 ## 開発コマンド
