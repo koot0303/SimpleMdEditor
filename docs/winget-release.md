@@ -1,6 +1,7 @@
 # winget 登録・更新ガイド
 
 `koot0303.SimpleMdEditor` を `microsoft/winget-pkgs` へ登録・更新するための手順です。
+PAT を GitHub Actions に置かず、ローカルから Microsoft 公式の `wingetcreate` で更新する安全な構成にしています。
 
 ## 1. リリースの公開
 
@@ -23,11 +24,16 @@ git push origin v1.0.2
    ```powershell
    winget validate --manifest winget
    ```
-3. `microsoft/winget-pkgs` をフォークし、`manifests/k/koot0303/SimpleMdEditor/1.0.2/` 配下に `winget/*.yaml` の 4 ファイルを配置して Pull Request を作成します（または `wingetcreate submit winget` を使用）。
+3. Microsoft 公式の `wingetcreate` を導入して PR を提出します（または `microsoft/winget-pkgs` をフォークして `manifests/k/koot0303/SimpleMdEditor/1.0.2/` 配下に `winget/*.yaml` の 4 ファイルを配置して PR を作成）。
+   ```powershell
+   winget install Microsoft.WingetCreate
+   wingetcreate submit winget
+   ```
 
-## 3. 2回目以降の自動更新（任意）
+## 3. 2回目以降のバージョン更新
 
-初回 PR が `microsoft/winget-pkgs` にマージされた後、リポジトリの Settings → Secrets and variables → Actions で以下を設定すると、タグ push 時に `winget-pkgs` への更新 PR が自動で作成されます。
+新しいバージョンのタグを push して GitHub Release が公開された後、ローカルから以下のコマンドを実行するだけで `microsoft/winget-pkgs` への更新 PR が作成されます。
 
-- **Secret** `WINGET_TOKEN`: `public_repo` スコープを持つ GitHub Personal Access Token（classic）
-- **Variable** `ENABLE_WINGET_RELEASER`: `true`
+```powershell
+wingetcreate update koot0303.SimpleMdEditor --version 1.0.3 --urls https://github.com/koot0303/SimpleMdEditor/releases/download/v1.0.3/SimpleMdEditor-Setup-v1.0.3.exe --submit
+```
