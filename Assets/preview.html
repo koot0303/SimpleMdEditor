@@ -2,9 +2,10 @@
 <html lang="ja">
 <head>
   <meta charset="UTF-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src https://localfiles.simplemdeditor data:; style-src https://appassets.simplemdeditor 'unsafe-inline'; script-src https://appassets.simplemdeditor 'unsafe-inline';" />
   <base href="https://localfiles.simplemdeditor/" />
-  <style>/*__CSS__*/</style>
-  <script>/*__MARKED_JS__*/</script>
+  <link rel="stylesheet" href="https://appassets.simplemdeditor/markdown.css" />
+  <script src="https://appassets.simplemdeditor/marked.min.js"></script>
 </head>
 <body>
   <article id="preview" class="markdown-body"></article>
@@ -15,6 +16,8 @@
         breaks: true
       });
     }
+
+    let assetVersion = 0;
 
     const ALLOWED_TAGS = new Set([
       'a', 'abbr', 'b', 'blockquote', 'br', 'caption', 'code', 'col', 'colgroup',
@@ -43,7 +46,7 @@
     function isSafeUrl(rawUrl, isImage) {
       const value = normalizeUrl(rawUrl);
       if (!value) return false;
-      if (value.startsWith('#')) return true;
+      if (value.startsWith('#')) return !isImage;
       if (value.startsWith('//')) return false;
 
       // 先頭から / ? # より前に : がある場合はスキーム付き URL として厳密判定
@@ -52,16 +55,31 @@
       if (colonIndex !== -1 && (firstDelimiter === -1 || colonIndex < firstDelimiter)) {
         const scheme = value.slice(0, colonIndex).toLowerCase();
         if (isImage) {
-          if (scheme === 'http' || scheme === 'https') return true;
+          // プライバシー保護のため外部ネットワーク画像・SVG data URI は許可せず、ラスター data URI のみ許可
           if (scheme === 'data') {
-            return /^data:image\/(png|jpeg|jpg|gif|webp|bmp|svg\+xml)[;,]/i.test(value);
+            return /^data:image\/(png|jpeg|jpg|gif|webp|bmp)[;,]/i.test(value);
           }
           return false;
         }
         return scheme === 'http' || scheme === 'https' || scheme === 'mailto';
       }
 
-      return true; // 相対パス
+      return true; // 相対パス（localfiles.simplemdeditor 経由でローカル画像を表示）
+    }
+
+    function appendAssetVersionIfRelative(rawUrl) {
+      if (!assetVersion) return rawUrl;
+      if (/^data:/i.test(rawUrl)) return rawUrl;
+      try {
+        const resolved = new URL(rawUrl, 'https://localfiles.simplemdeditor/');
+        if (resolved.origin === 'https://localfiles.simplemdeditor') {
+          resolved.searchParams.set('_v', String(assetVersion));
+          return resolved.href;
+        }
+      } catch {
+        // ignore invalid URL
+      }
+      return rawUrl;
     }
 
     function sanitizeNode(node) {
@@ -109,18 +127,21 @@
               child.removeAttribute(attr.name);
               continue;
             }
-            child.setAttribute('src', normalizeUrl(attr.value));
-          }
-          if (tag === 'input' && name === 'type' && attr.value.toLowerCase() !== 'checkbox') {
-            child.remove();
-            break;
+            const normalized = normalizeUrl(attr.value);
+            child.setAttribute('src', tag === 'img' ? appendAssetVersionIfRelative(normalized) : normalized);
           }
         }
 
-        if (child.parentNode) {
-          if (tag === 'input') {
-            child.setAttribute('disabled', '');
+        // <input> は type="checkbox" のみ許可（type 属性未指定のテキスト欄等を除去）
+        if (tag === 'input') {
+          if ((child.getAttribute('type') || '').toLowerCase() !== 'checkbox') {
+            child.remove();
+            continue;
           }
+          child.setAttribute('disabled', '');
+        }
+
+        if (child.parentNode) {
           if (tag === 'a' && child.hasAttribute('href')) {
             child.setAttribute('rel', 'noopener noreferrer');
           }
@@ -129,11 +150,11 @@
       }
     }
 
-    function sanitizeHtml(dirtyHtml) {
+    function renderSanitizedHtml(container, dirtyHtml) {
       const parser = new DOMParser();
       const doc = parser.parseFromString(dirtyHtml || '', 'text/html');
       sanitizeNode(doc.body);
-      return doc.body.innerHTML;
+      container.replaceChildren(...doc.body.childNodes);
     }
 
     function slugifyHeading(text) {
@@ -187,11 +208,15 @@
       if (!container) return;
       if (typeof marked !== 'undefined') {
         const rawHtml = marked.parse(text || '');
-        container.innerHTML = sanitizeHtml(rawHtml);
+        renderSanitizedHtml(container, rawHtml);
         assignHeadingIds(container);
       } else {
         container.textContent = text || '';
       }
+    }
+
+    function setAssetVersion(version) {
+      assetVersion = Number(version) || 0;
     }
 
     function setTheme(isDark) {

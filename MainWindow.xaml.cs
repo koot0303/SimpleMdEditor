@@ -20,6 +20,7 @@ public partial class MainWindow : Window
     private const string AppAssetsHost = "appassets.simplemdeditor";
     private const string LocalFilesHost = "localfiles.simplemdeditor";
     private const long LargeFileWarningBytes = 10 * 1024 * 1024; // 10 MB
+    private const int LargeTextDebounceThreshold = 200_000; // 200K chars
 
     private string? _currentFilePath;
     private DateTime? _lastLoadedWriteTimeUtc;
@@ -29,10 +30,14 @@ public partial class MainWindow : Window
     private bool _suppressTextChanged;
     private bool _isWebViewReady;
     private bool _isClosing;
+    private bool _isOpeningFile;
     private bool _isDarkMode;
     private int _fontSize = 15;
     private string _lineEnding = "CRLF";
+    private string? _mappedLocalFolder;
+    private int _localFolderGeneration = 1;
     private readonly DispatcherTimer _previewTimer;
+    private readonly DispatcherTimer _settingsSaveTimer;
 
     private static readonly string AppDataDir = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
@@ -80,27 +85,63 @@ public partial class MainWindow : Window
         };
         _previewTimer.Tick += async (_, _) =>
         {
-            _previewTimer.Stop();
-            await SafeUpdatePreviewAsync();
+            try
+            {
+                _previewTimer.Stop();
+                await SafeUpdatePreviewAsync();
+            }
+            catch
+            {
+                // ignore transient preview errors
+            }
+        };
+
+        _settingsSaveTimer = new DispatcherTimer
+        {
+            Interval = TimeSpan.FromMilliseconds(300)
+        };
+        _settingsSaveTimer.Tick += (_, _) =>
+        {
+            _settingsSaveTimer.Stop();
+            SaveSettings();
+        };
+
+        Closed += (_, _) =>
+        {
+            try { PreviewWebView.Dispose(); } catch { /* ignore */ }
         };
 
         Loaded += async (_, _) =>
         {
-            // 先に初期ファイルを読み込んでエディタ表示を高速化する
-            if (!string.IsNullOrEmpty(initialFilePath) &&
-                File.Exists(initialFilePath) &&
-                ValidateFileBeforeOpen(initialFilePath))
+            try
             {
-                LoadFile(initialFilePath);
-            }
-            else
-            {
-                UpdateTitle();
-                UpdateStatusBar();
-            }
-            EditorTextBox.Focus();
+                // 先に初期ファイルを読み込んでエディタ表示を高速化する
+                if (!string.IsNullOrEmpty(initialFilePath) &&
+                    File.Exists(initialFilePath) &&
+                    ValidateFileBeforeOpen(initialFilePath))
+                {
+                    LoadFile(initialFilePath);
+                }
+                else
+                {
+                    UpdateTitle();
+                    UpdateStatusBar();
+                }
+                EditorTextBox.Focus();
 
-            await InitializeWebViewAsync();
+                await InitializeWebViewAsync();
+            }
+            catch (Exception ex)
+            {
+                if (!_isClosing)
+                {
+                    MessageBox.Show(
+                        $"初期化中にエラーが発生しました。\n\n{ex.Message}",
+                        "SimpleMdEditor",
+                        MessageBoxButton.OK,
+                        MessageBoxImage.Error);
+                }
+            }
         };
     }
 
@@ -123,10 +164,12 @@ public partial class MainWindow : Window
 
             PreviewWebView.CoreWebView2.Settings.IsStatusBarEnabled = false;
             PreviewWebView.CoreWebView2.Settings.AreDefaultContextMenusEnabled = true;
+            PreviewWebView.CoreWebView2.Settings.AreDevToolsEnabled = false;
+            PreviewWebView.CoreWebView2.Settings.AreHostObjectsAllowed = false;
+            PreviewWebView.CoreWebView2.Settings.IsWebMessageEnabled = false;
 
-            // 埋め込み HTML をローカルアセット用仮想ホスト経由で読み込む
-            var previewHtmlPath = Path.Combine(AppAssetsDir, "index.html");
-            File.WriteAllText(previewHtmlPath, BuildEmbeddedPreviewHtml(), new UTF8Encoding(false));
+            // 埋め込みアセットを個別ファイルとしてローカルアセット用仮想ホスト経由で配信する
+            DeployAppAssets();
             PreviewWebView.CoreWebView2.SetVirtualHostNameToFolderMapping(
                 AppAssetsHost,
                 AppAssetsDir,
@@ -136,10 +179,18 @@ public partial class MainWindow : Window
 
             PreviewWebView.CoreWebView2.NavigationCompleted += async (_, _) =>
             {
-                if (_isClosing) return;
-                _isWebViewReady = true;
-                await SafeApplyPreviewThemeAndFontAsync();
-                await SafeUpdatePreviewAsync();
+                try
+                {
+                    if (_isClosing) return;
+                    _isWebViewReady = true;
+                    await SafeUpdateAssetVersionAsync();
+                    await SafeApplyPreviewThemeAndFontAsync();
+                    await SafeUpdatePreviewAsync();
+                }
+                catch
+                {
+                    // ignore transient navigation errors
+                }
             };
 
             // 外部リンククリック時は許可スキームのみ既定のアプリで開く
@@ -229,10 +280,17 @@ public partial class MainWindow : Window
                 folder = EmptyMappingDir;
             }
 
+            if (!string.Equals(_mappedLocalFolder, folder, StringComparison.OrdinalIgnoreCase))
+            {
+                _mappedLocalFolder = folder;
+                _localFolderGeneration++;
+            }
+
             PreviewWebView.CoreWebView2.SetVirtualHostNameToFolderMapping(
                 LocalFilesHost,
                 folder,
                 CoreWebView2HostResourceAccessKind.Allow);
+            _ = SafeUpdateAssetVersionAsync();
         }
         catch
         {
@@ -264,15 +322,73 @@ public partial class MainWindow : Window
         }
     }
 
-    private static string BuildEmbeddedPreviewHtml()
+    private static void DeployAppAssets()
     {
-        var html = ReadEmbeddedResource("SimpleMdEditor.Assets.preview.html");
-        var css = ReadEmbeddedResource("SimpleMdEditor.Assets.markdown.css");
-        var markedJs = ReadEmbeddedResource("SimpleMdEditor.Assets.marked.min.js");
+        var utf8NoBom = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
+        WriteFileAtomicallyIfChanged(
+            Path.Combine(AppAssetsDir, "index.html"),
+            ReadEmbeddedResource("SimpleMdEditor.Assets.preview.html"),
+            utf8NoBom);
+        WriteFileAtomicallyIfChanged(
+            Path.Combine(AppAssetsDir, "markdown.css"),
+            ReadEmbeddedResource("SimpleMdEditor.Assets.markdown.css"),
+            utf8NoBom);
+        WriteFileAtomicallyIfChanged(
+            Path.Combine(AppAssetsDir, "marked.min.js"),
+            ReadEmbeddedResource("SimpleMdEditor.Assets.marked.min.js"),
+            utf8NoBom);
+    }
 
-        return html
-            .Replace("/*__CSS__*/", css)
-            .Replace("/*__MARKED_JS__*/", markedJs);
+    private static void WriteFileAtomicallyIfChanged(string path, string content, Encoding encoding)
+    {
+        try
+        {
+            if (File.Exists(path))
+            {
+                var existing = File.ReadAllText(path, encoding);
+                if (string.Equals(existing, content, StringComparison.Ordinal))
+                {
+                    return;
+                }
+            }
+        }
+        catch
+        {
+            // 読み取り失敗時はアトミック書き込みへフォールバック
+        }
+
+        string? tempPath = null;
+        try
+        {
+            var dir = Path.GetDirectoryName(path);
+            if (!string.IsNullOrEmpty(dir))
+            {
+                Directory.CreateDirectory(dir);
+                tempPath = Path.Combine(dir, $".{Path.GetFileName(path)}.{Guid.NewGuid():N}.tmp");
+                File.WriteAllText(tempPath, content, encoding);
+
+                if (File.Exists(path))
+                {
+                    File.Replace(tempPath, path, destinationBackupFileName: null, ignoreMetadataErrors: true);
+                }
+                else
+                {
+                    File.Move(tempPath, path);
+                }
+                tempPath = null;
+            }
+        }
+        catch (IOException) when (File.Exists(path))
+        {
+            // 複数インスタンス同時起動時に別プロセスが先に配置完了した場合は継続
+        }
+        finally
+        {
+            if (tempPath != null && File.Exists(tempPath))
+            {
+                try { File.Delete(tempPath); } catch { /* ignore */ }
+            }
+        }
     }
 
     private static string ReadEmbeddedResource(string resourceName)
@@ -284,9 +400,22 @@ public partial class MainWindow : Window
         return reader.ReadToEnd();
     }
 
-    private async Task SafeUpdatePreviewAsync()
+    private async Task SafeUpdateAssetVersionAsync()
     {
         if (_isClosing || !_isWebViewReady || PreviewWebView.CoreWebView2 == null) return;
+        try
+        {
+            await PreviewWebView.CoreWebView2.ExecuteScriptAsync($"setAssetVersion({_localFolderGeneration});");
+        }
+        catch
+        {
+            // ignore transient script errors
+        }
+    }
+
+    private async Task SafeUpdatePreviewAsync()
+    {
+        if (_isClosing || !_isWebViewReady || !MenuTogglePreview.IsChecked || PreviewWebView.CoreWebView2 == null) return;
         try
         {
             var jsonText = JsonSerializer.Serialize(EditorTextBox.Text);
@@ -322,43 +451,69 @@ public partial class MainWindow : Window
 
     #region File Operations
 
+    private void ResetEditorText(string content)
+    {
+        _previewTimer.Stop();
+        _suppressTextChanged = true;
+        EditorTextBox.IsUndoEnabled = false;
+        EditorTextBox.Text = content;
+        EditorTextBox.IsUndoEnabled = true;
+        _suppressTextChanged = false;
+    }
+
     private void NewDocument()
     {
-        if (!ConfirmDiscardChanges()) return;
+        if (_isOpeningFile) return;
+        _isOpeningFile = true;
+        try
+        {
+            if (!ConfirmDiscardChanges()) return;
 
-        _suppressTextChanged = true;
-        EditorTextBox.Text = string.Empty;
-        _suppressTextChanged = false;
+            ResetEditorText(string.Empty);
 
-        _currentFilePath = null;
-        _lastLoadedWriteTimeUtc = null;
-        _currentEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
-        _encodingName = "UTF-8";
-        _isDirty = false;
-        _lineEnding = "CRLF";
+            _currentFilePath = null;
+            _lastLoadedWriteTimeUtc = null;
+            _currentEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
+            _encodingName = "UTF-8";
+            _isDirty = false;
+            _lineEnding = "CRLF";
 
-        UpdateLocalFilesMapping();
-        UpdateTitle();
-        UpdateStatusBar();
-        _ = SafeUpdatePreviewAsync();
+            UpdateLocalFilesMapping();
+            UpdateTitle();
+            UpdateStatusBar();
+            _ = SafeUpdatePreviewAsync();
+        }
+        finally
+        {
+            _isOpeningFile = false;
+        }
     }
 
     private void OpenDocument()
     {
-        if (!ConfirmDiscardChanges()) return;
-
-        var dialog = new OpenFileDialog
+        if (_isOpeningFile) return;
+        _isOpeningFile = true;
+        try
         {
-            Filter = "Markdown ファイル (*.md;*.markdown;*.txt)|*.md;*.markdown;*.txt|すべてのファイル (*.*)|*.*",
-            Title = "開く"
-        };
+            if (!ConfirmDiscardChanges()) return;
 
-        if (dialog.ShowDialog(this) == true)
-        {
-            if (ValidateFileBeforeOpen(dialog.FileName))
+            var dialog = new OpenFileDialog
             {
-                LoadFile(dialog.FileName);
+                Filter = "Markdown ファイル (*.md;*.markdown;*.txt)|*.md;*.markdown;*.txt|すべてのファイル (*.*)|*.*",
+                Title = "開く"
+            };
+
+            if (dialog.ShowDialog(this) == true)
+            {
+                if (ValidateFileBeforeOpen(dialog.FileName))
+                {
+                    LoadFile(dialog.FileName);
+                }
             }
+        }
+        finally
+        {
+            _isOpeningFile = false;
         }
     }
 
@@ -416,34 +571,47 @@ public partial class MainWindow : Window
         }
     }
 
-    private static (Encoding Encoding, string Name, int PreambleLength) DetectEncoding(byte[] bytes)
+    private static (Encoding Encoding, string Name, string Content, bool HadInvalidBytes) DecodeWithEncodingDetection(byte[] bytes)
     {
         if (bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF)
         {
-            return (new UTF8Encoding(encoderShouldEmitUTF8Identifier: true), "UTF-8 (BOM)", 3);
+            var enc = new UTF8Encoding(encoderShouldEmitUTF8Identifier: true);
+            return (enc, "UTF-8 (BOM)", enc.GetString(bytes, 3, bytes.Length - 3), false);
         }
         if (bytes.Length >= 2 && bytes[0] == 0xFF && bytes[1] == 0xFE)
         {
-            return (new UnicodeEncoding(bigEndian: false, byteOrderMark: true), "UTF-16 LE", 2);
+            var enc = new UnicodeEncoding(bigEndian: false, byteOrderMark: true);
+            return (enc, "UTF-16 LE", enc.GetString(bytes, 2, bytes.Length - 2), false);
         }
         if (bytes.Length >= 2 && bytes[0] == 0xFE && bytes[1] == 0xFF)
         {
-            return (new UnicodeEncoding(bigEndian: true, byteOrderMark: true), "UTF-16 BE", 2);
+            var enc = new UnicodeEncoding(bigEndian: true, byteOrderMark: true);
+            return (enc, "UTF-16 BE", enc.GetString(bytes, 2, bytes.Length - 2), false);
         }
 
-        // BOM なし UTF-8 として厳格検証
+        // BOM なし UTF-8 として厳格検証し、成功時はデコード結果をそのまま再利用する
         var strictUtf8 = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
         try
         {
-            _ = strictUtf8.GetString(bytes);
-            return (new UTF8Encoding(encoderShouldEmitUTF8Identifier: false), "UTF-8", 0);
+            var utf8Content = strictUtf8.GetString(bytes);
+            return (new UTF8Encoding(encoderShouldEmitUTF8Identifier: false), "UTF-8", utf8Content, false);
         }
         catch (DecoderFallbackException)
         {
-            // UTF-8 でない場合は Shift_JIS (CP932) でデコード（黙って UTF-8 にフォールバックしない）
+            // UTF-8 でない場合は Shift_JIS (CP932) を厳格検証する
             Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
-            var sjis = Encoding.GetEncoding(932);
-            return (sjis, "Shift_JIS", 0);
+            var strictSjis = Encoding.GetEncoding(932, EncoderFallback.ExceptionFallback, DecoderFallback.ExceptionFallback);
+            try
+            {
+                var sjisContent = strictSjis.GetString(bytes);
+                return (Encoding.GetEncoding(932), "Shift_JIS", sjisContent, false);
+            }
+            catch (DecoderFallbackException)
+            {
+                // Shift_JIS としても不正な場合は誤って Shift_JIS 化しないよう UTF-8（置換文字あり）で開く
+                var fallbackUtf8 = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
+                return (fallbackUtf8, "UTF-8", fallbackUtf8.GetString(bytes), true);
+            }
         }
     }
 
@@ -453,17 +621,23 @@ public partial class MainWindow : Window
         {
             var fullPath = Path.GetFullPath(path);
             var bytes = File.ReadAllBytes(fullPath);
-            var (encoding, encodingName, preambleLength) = DetectEncoding(bytes);
-            var content = encoding.GetString(bytes, preambleLength, bytes.Length - preambleLength);
+            var (encoding, encodingName, content, hadInvalidBytes) = DecodeWithEncodingDetection(bytes);
 
-            _lineEnding = content.Contains("\r\n") ? "CRLF" : (content.Contains('\n') ? "LF" : "CRLF");
+            if (hadInvalidBytes)
+            {
+                MessageBox.Show(
+                    "文字コードを自動判別できない不正なバイト列が含まれていたため、UTF-8 として開きました。\nそのまま上書き保存すると文字が置き換わる可能性があります。",
+                    "SimpleMdEditor - 文字コード警告",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Warning);
+            }
+
+            _lineEnding = content.Contains("\r\n") ? "CRLF" : ((content.Contains('\n') || content.Contains('\r')) ? "LF" : "CRLF");
             _currentEncoding = encoding;
             _encodingName = encodingName;
             _lastLoadedWriteTimeUtc = File.GetLastWriteTimeUtc(fullPath);
 
-            _suppressTextChanged = true;
-            EditorTextBox.Text = content;
-            _suppressTextChanged = false;
+            ResetEditorText(content);
 
             _currentFilePath = fullPath;
             _isDirty = false;
@@ -514,35 +688,45 @@ public partial class MainWindow : Window
         {
             var fullPath = Path.GetFullPath(path);
 
-            // 外部でファイルが変更されていないか確認
-            if (checkExternalModification &&
-                _lastLoadedWriteTimeUtc.HasValue &&
-                File.Exists(fullPath))
+            // 外部でファイルが変更・削除されていないか確認
+            if (checkExternalModification && _lastLoadedWriteTimeUtc.HasValue)
             {
-                var currentWriteUtc = File.GetLastWriteTimeUtc(fullPath);
-                if (currentWriteUtc != _lastLoadedWriteTimeUtc.Value)
+                if (!File.Exists(fullPath))
                 {
-                    var confirm = MessageBox.Show(
-                        "このファイルは外部のプログラムによって変更されています。\n上書き保存しますか？",
+                    var confirmCreate = MessageBox.Show(
+                        "このファイルは外部のプログラムによって削除または移動されています。\n新しく作成して保存しますか？",
                         "SimpleMdEditor",
                         MessageBoxButton.YesNo,
                         MessageBoxImage.Warning);
-                    if (confirm != MessageBoxResult.Yes)
+                    if (confirmCreate != MessageBoxResult.Yes)
                     {
                         return false;
+                    }
+                }
+                else
+                {
+                    var currentWriteUtc = File.GetLastWriteTimeUtc(fullPath);
+                    if (currentWriteUtc != _lastLoadedWriteTimeUtc.Value)
+                    {
+                        var confirm = MessageBox.Show(
+                            "このファイルは外部のプログラムによって変更されています。\n上書き保存しますか？",
+                            "SimpleMdEditor",
+                            MessageBoxButton.YesNo,
+                            MessageBoxImage.Warning);
+                        if (confirm != MessageBoxResult.Yes)
+                        {
+                            return false;
+                        }
                     }
                 }
             }
 
             var text = EditorTextBox.Text;
-            // 改行コードをファイル元の形式に揃える
-            if (_lineEnding == "LF")
+            // 単独 \r も含めて改行コードをファイル元の形式に揃える
+            text = text.Replace("\r\n", "\n").Replace("\r", "\n");
+            if (_lineEnding != "LF")
             {
-                text = text.Replace("\r\n", "\n");
-            }
-            else
-            {
-                text = text.Replace("\r\n", "\n").Replace("\n", "\r\n");
+                text = text.Replace("\n", "\r\n");
             }
 
             // シンボリックリンクの場合はリンク自体ではなくリンク先ファイルを置換する
@@ -621,10 +805,19 @@ public partial class MainWindow : Window
 
     private void HandleDroppedFile(string path)
     {
-        if (!File.Exists(path)) return;
-        if (!ValidateFileBeforeOpen(path)) return;
-        if (!ConfirmDiscardChanges()) return;
-        LoadFile(path);
+        if (_isOpeningFile) return;
+        _isOpeningFile = true;
+        try
+        {
+            if (!File.Exists(path)) return;
+            if (!ValidateFileBeforeOpen(path)) return;
+            if (!ConfirmDiscardChanges()) return;
+            LoadFile(path);
+        }
+        finally
+        {
+            _isOpeningFile = false;
+        }
     }
 
     #endregion
@@ -668,6 +861,9 @@ public partial class MainWindow : Window
 
         UpdateStatusBar();
         _previewTimer.Stop();
+        _previewTimer.Interval = EditorTextBox.Text.Length > LargeTextDebounceThreshold
+            ? TimeSpan.FromMilliseconds(500)
+            : TimeSpan.FromMilliseconds(120);
         _previewTimer.Start();
     }
 
@@ -707,6 +903,7 @@ public partial class MainWindow : Window
 
         _isClosing = true;
         _previewTimer.Stop();
+        _settingsSaveTimer.Stop();
         SaveSettings();
     }
 
@@ -743,6 +940,7 @@ public partial class MainWindow : Window
             PreviewColumn.MinWidth = 180;
             PaneSplitter.Visibility = Visibility.Visible;
             PreviewWebView.Visibility = Visibility.Visible;
+            _ = SafeUpdatePreviewAsync();
         }
         else
         {
@@ -767,18 +965,25 @@ public partial class MainWindow : Window
         SaveSettings();
     }
 
+    private static SolidColorBrush CreateFrozenBrush(byte r, byte g, byte b)
+    {
+        var brush = new SolidColorBrush(Color.FromRgb(r, g, b));
+        brush.Freeze();
+        return brush;
+    }
+
     private void ApplyTheme()
     {
         if (_isDarkMode)
         {
-            var bg = new SolidColorBrush(Color.FromRgb(0x1E, 0x1E, 0x1E));
-            var fg = new SolidColorBrush(Color.FromRgb(0xE6, 0xED, 0xF3));
-            var mutedFg = new SolidColorBrush(Color.FromRgb(0x9A, 0xA4, 0xB0));
-            var barBg = new SolidColorBrush(Color.FromRgb(0x25, 0x25, 0x26));
-            var border = new SolidColorBrush(Color.FromRgb(0x33, 0x33, 0x33));
-            var hoverBg = new SolidColorBrush(Color.FromRgb(0x3A, 0x3A, 0x3C));
-            var controlBg = new SolidColorBrush(Color.FromRgb(0x2D, 0x2D, 0x30));
-            var controlBorder = new SolidColorBrush(Color.FromRgb(0x4A, 0x4A, 0x4D));
+            var bg = CreateFrozenBrush(0x1E, 0x1E, 0x1E);
+            var fg = CreateFrozenBrush(0xE6, 0xED, 0xF3);
+            var mutedFg = CreateFrozenBrush(0x9A, 0xA4, 0xB0);
+            var barBg = CreateFrozenBrush(0x25, 0x25, 0x26);
+            var border = CreateFrozenBrush(0x33, 0x33, 0x33);
+            var hoverBg = CreateFrozenBrush(0x3A, 0x3A, 0x3C);
+            var controlBg = CreateFrozenBrush(0x2D, 0x2D, 0x30);
+            var controlBorder = CreateFrozenBrush(0x4A, 0x4A, 0x4D);
 
             RootPanel.Background = bg;
             EditorTextBox.Background = bg;
@@ -796,8 +1001,8 @@ public partial class MainWindow : Window
             PreviewWebView.DefaultBackgroundColor = System.Drawing.Color.FromArgb(0x1E, 0x1E, 0x1E);
 
             Resources["ScrollTrackBrush"] = bg;
-            Resources["ScrollThumbBrush"] = new SolidColorBrush(Color.FromRgb(0x4A, 0x4A, 0x4A));
-            Resources["ScrollThumbHoverBrush"] = new SolidColorBrush(Color.FromRgb(0x66, 0x66, 0x66));
+            Resources["ScrollThumbBrush"] = CreateFrozenBrush(0x4A, 0x4A, 0x4A);
+            Resources["ScrollThumbHoverBrush"] = CreateFrozenBrush(0x66, 0x66, 0x66);
 
             Resources["MenuPopupBgBrush"] = barBg;
             Resources["MenuPopupBorderBrush"] = controlBorder;
@@ -813,19 +1018,19 @@ public partial class MainWindow : Window
         }
         else
         {
-            var bg = new SolidColorBrush(Color.FromRgb(0xFF, 0xFF, 0xFF));
-            var fg = new SolidColorBrush(Color.FromRgb(0x1E, 0x1E, 0x1E));
-            var mutedFg = new SolidColorBrush(Color.FromRgb(0x66, 0x66, 0x66));
-            var barBg = new SolidColorBrush(Color.FromRgb(0xF3, 0xF3, 0xF3));
-            var border = new SolidColorBrush(Color.FromRgb(0xE5, 0xE5, 0xE5));
-            var hoverBg = new SolidColorBrush(Color.FromRgb(0xE6, 0xE6, 0xE6));
-            var controlBorder = new SolidColorBrush(Color.FromRgb(0xCC, 0xCC, 0xCC));
+            var bg = CreateFrozenBrush(0xFF, 0xFF, 0xFF);
+            var fg = CreateFrozenBrush(0x1E, 0x1E, 0x1E);
+            var mutedFg = CreateFrozenBrush(0x66, 0x66, 0x66);
+            var barBg = CreateFrozenBrush(0xF3, 0xF3, 0xF3);
+            var border = CreateFrozenBrush(0xE5, 0xE5, 0xE5);
+            var hoverBg = CreateFrozenBrush(0xE6, 0xE6, 0xE6);
+            var controlBorder = CreateFrozenBrush(0xCC, 0xCC, 0xCC);
 
             RootPanel.Background = bg;
             EditorTextBox.Background = bg;
             EditorTextBox.Foreground = fg;
             EditorTextBox.CaretBrush = fg;
-            MainMenu.Background = new SolidColorBrush(Color.FromRgb(0xF9, 0xF9, 0xF9));
+            MainMenu.Background = CreateFrozenBrush(0xF9, 0xF9, 0xF9);
             MainMenu.Foreground = fg;
             MainMenu.BorderBrush = border;
             BottomStatusBar.Background = barBg;
@@ -837,15 +1042,15 @@ public partial class MainWindow : Window
             PreviewWebView.DefaultBackgroundColor = System.Drawing.Color.White;
 
             Resources["ScrollTrackBrush"] = barBg;
-            Resources["ScrollThumbBrush"] = new SolidColorBrush(Color.FromRgb(0xC2, 0xC2, 0xC2));
-            Resources["ScrollThumbHoverBrush"] = new SolidColorBrush(Color.FromRgb(0x9E, 0x9E, 0x9E));
+            Resources["ScrollThumbBrush"] = CreateFrozenBrush(0xC2, 0xC2, 0xC2);
+            Resources["ScrollThumbHoverBrush"] = CreateFrozenBrush(0x9E, 0x9E, 0x9E);
 
             Resources["MenuPopupBgBrush"] = bg;
-            Resources["MenuPopupBorderBrush"] = new SolidColorBrush(Color.FromRgb(0xD6, 0xD6, 0xD6));
+            Resources["MenuPopupBorderBrush"] = CreateFrozenBrush(0xD6, 0xD6, 0xD6);
             Resources["MenuHoverBgBrush"] = hoverBg;
             Resources["MenuFgBrush"] = fg;
             Resources["MenuMutedFgBrush"] = mutedFg;
-            Resources["MenuSeparatorBrush"] = new SolidColorBrush(Color.FromRgb(0xE0, 0xE0, 0xE0));
+            Resources["MenuSeparatorBrush"] = CreateFrozenBrush(0xE0, 0xE0, 0xE0);
 
             Resources["ControlBgBrush"] = bg;
             Resources["ControlFgBrush"] = fg;
@@ -889,7 +1094,13 @@ public partial class MainWindow : Window
         _fontSize = size;
         EditorTextBox.FontSize = _fontSize;
         _ = SafeApplyPreviewThemeAndFontAsync();
-        SaveSettings();
+        ScheduleSaveSettings();
+    }
+
+    private void ScheduleSaveSettings()
+    {
+        _settingsSaveTimer.Stop();
+        _settingsSaveTimer.Start();
     }
 
     private void MenuStatusBar_Click(object sender, RoutedEventArgs e)
@@ -957,7 +1168,7 @@ public partial class MainWindow : Window
             };
 
             var json = JsonSerializer.Serialize(settings, new JsonSerializerOptions { WriteIndented = true });
-            File.WriteAllText(SettingsPath, json, Encoding.UTF8);
+            WriteFileAtomicallyIfChanged(SettingsPath, json, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
         }
         catch
         {
