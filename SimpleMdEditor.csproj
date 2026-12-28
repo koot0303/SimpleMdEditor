@@ -8,6 +8,13 @@
     <UseWPF>true</UseWPF>
     <AssemblyName>SimpleMdEditor</AssemblyName>
     <RootNamespace>SimpleMdEditor</RootNamespace>
+    <Version>1.0.2</Version>
+    <Product>SimpleMdEditor</Product>
+    <Authors>koot0303</Authors>
+    <Company>koot0303</Company>
+    <Description>Windows メモ帳風のシンプルな Markdown エディタ</Description>
+    <Copyright>Copyright (c) 2026 koot0303</Copyright>
+    <RepositoryUrl>https://github.com/koot0303/SimpleMdEditor</RepositoryUrl>
     <ApplicationIcon>Assets\app.ico</ApplicationIcon>
     <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
     <PublishSingleFile>true</PublishSingleFile>

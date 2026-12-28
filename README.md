@@ -17,11 +17,19 @@ Windows メモ帳風のシンプルな操作感と、WebView2 によるリアル
 ## 導入方法
 
 - **動作環境**: Windows 10 / 11（[Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) が必要。Windows 11 には標準搭載）
-- **インストール不要で利用する**
+- **winget でインストールする**（登録後）
+  ```powershell
+  winget install koot0303.SimpleMdEditor
+  ```
+- **インストーラで導入する**
+  1. [GitHub Releases](https://github.com/koot0303/SimpleMdEditor/releases) から `SimpleMdEditor-Setup-vX.Y.Z.exe` をダウンロードして実行
+  2. スタートメニュー登録、「プログラムから開く」への `.md` / `.markdown` 登録、アンインストーラが自動で設定されます（既定のアプリへの関連付けやデスクトップアイコン作成はインストール時に選択可能）
+- **インストール不要（単一 EXE）で利用する**
   1. [GitHub Releases](https://github.com/koot0303/SimpleMdEditor/releases) から `SimpleMdEditor.exe` をダウンロード（またはソースから `dotnet publish` で生成）し、任意のフォルダに配置
   2. `SimpleMdEditor.exe` をダブルクリックして起動（.NET ランタイム同梱の単一 EXE のためセットアップ不要）
 - **`.md` ファイルに関連付ける（任意）**
-  - `.md` ファイルを右クリック →「プログラムから開く」→「別のアプリを選択」→ `SimpleMdEditor.exe` を選んで「常に使う」を設定すると、ダブルクリックで直接開けます
+  - インストーラ利用時は、インストール時のチェックボックスまたは `.md` ファイル右クリック →「プログラムから開く」から設定できます
+  - 単一 EXE 利用時は、`.md` ファイルを右クリック →「プログラムから開く」→「別のアプリを選択」→ `SimpleMdEditor.exe` を選んで「常に使う」を設定すると、ダブルクリックで直接開けます
 
 ---
 ## システム構成
